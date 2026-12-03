@@ -638,7 +638,6 @@ async fn rsync_copy(host: &Host, dir: Direction, sources: &[String], dest: &str,
 
 /// `kermius --ssh-bridge <host id> <ignored host> <command...>`: act as rsync's remote shell.
 pub async fn ssh_bridge(store: Arc<Store>, host: Host, command: String) -> Result<u32, String> {
-    use russh::ChannelMsg;
     // rsync may hand us non-blocking pipes; a full pipe would then fail with EAGAIN instead of waiting.
     #[cfg(unix)]
     for fd in [0, 1] {
@@ -650,31 +649,58 @@ pub async fn ssh_bridge(store: Arc<Store>, host: Host, command: String) -> Resul
         }
     }
     let handle = ssh::connect(store, &host, ssh::no_log()).await?;
+    pump(&handle, command, tokio::io::stdin(), tokio::io::stdout()).await
+}
+
+/// Most remote output the bridge holds while its reader (rsync) is busy writing to it.
+const BRIDGE_BUFFER: usize = 64 << 20;
+
+/// Runs `command` and joins its stdin/stdout to `input`/`output`; returns the exit status.
+async fn pump(
+    handle: &Handle<Client>,
+    command: String,
+    input: impl tokio::io::AsyncRead + Unpin + Send + 'static,
+    mut output: impl tokio::io::AsyncWrite + Unpin + Send + 'static,
+) -> Result<u32, String> {
+    use russh::ChannelMsg;
     let ch = handle.channel_open_session().await.map_err(e)?;
     ch.exec(true, command).await.map_err(e)?;
     let (mut read, write) = ch.split();
-    let input = tokio::spawn(async move {
-        let _ = write.data(tokio::io::stdin()).await;
+    let sender = tokio::spawn(async move {
+        let _ = write.data(input).await;
         let _ = write.eof().await;
     });
-    let mut out = tokio::io::stdout();
+    // Output goes through its own task: a reader stuck on a full stdout stalls russh's whole session
+    // (it stops taking window adjusts), so input stops too and rsync, waiting to write, never reads: deadlock.
+    let room = Arc::new(tokio::sync::Semaphore::new(BRIDGE_BUFFER));
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(Vec<u8>, tokio::sync::OwnedSemaphorePermit)>();
+    let writer = tokio::spawn(async move {
+        while let Some((data, _room)) = rx.recv().await {
+            output.write_all(&data).await?;
+            output.flush().await?;
+        }
+        Ok::<_, std::io::Error>(())
+    });
     let mut err = tokio::io::stderr();
     let mut code = 0;
     while let Some(msg) = read.wait().await {
         match msg {
             ChannelMsg::Data { data } => {
-                out.write_all(&data).await.map_err(e)?;
-                out.flush().await.map_err(e)?;
+                let permit = room.clone().acquire_many_owned(data.len().min(BRIDGE_BUFFER) as u32).await.map_err(e)?;
+                if tx.send((data.into(), permit)).is_err() {
+                    break; // the writer failed; its error is returned below
+                }
             }
             ChannelMsg::ExtendedData { data, .. } => {
                 let _ = err.write_all(&data).await;
             }
             ChannelMsg::ExitStatus { exit_status } => code = exit_status,
-            ChannelMsg::Eof | ChannelMsg::Close => {}
             _ => {}
         }
     }
-    input.abort();
+    drop(tx);
+    sender.abort();
+    writer.await.map_err(e)?.map_err(e)?;
     Ok(code)
 }
 
@@ -682,6 +708,34 @@ pub async fn ssh_bridge(store: Arc<Store>, host: Host, command: String) -> Resul
 #[cfg(test)]
 mod e2e {
     use super::*;
+
+    /// rsync's pattern: it writes a lot before reading what the remote already sent back.
+    #[tokio::test]
+    async fn bridge_keeps_sending_while_output_waits() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let Ok(cfg) = std::env::var("KERMIUS_TEST_SSH") else { return };
+        let [port, user, key] = cfg.split('|').collect::<Vec<_>>()[..] else { panic!("bad KERMIUS_TEST_SSH") };
+        let tmp = std::env::temp_dir().join(format!("kermius-bridge-{}", uuid::Uuid::new_v4()));
+        let store = Arc::new(Store::open(tmp.join("store")).unwrap());
+        let host = Host { address: "127.0.0.1".into(), port: port.parse().unwrap(), username: user.into(), private_key: std::fs::read_to_string(key).unwrap(), ..Default::default() };
+        let handle = ssh::connect(store, &host, ssh::no_log()).await.unwrap();
+        const N: usize = 8 << 20;
+        let (mut to_remote, remote_in) = tokio::io::duplex(64 << 10);
+        let (remote_out, mut from_remote) = tokio::io::duplex(64 << 10);
+        let cmd = format!("cat <&0 >/dev/null & head -c {N} /dev/zero; wait");
+        let bridge = tokio::spawn(async move { pump(&handle, cmd, remote_in, remote_out).await });
+        let send = async {
+            to_remote.write_all(&vec![7u8; N]).await.unwrap();
+            to_remote.shutdown().await.unwrap();
+            let mut got = Vec::new();
+            from_remote.read_to_end(&mut got).await.unwrap();
+            got.len()
+        };
+        let got = tokio::time::timeout(std::time::Duration::from_secs(30), send).await.expect("bridge deadlocked");
+        assert_eq!(got, N);
+        assert_eq!(bridge.await.unwrap().unwrap(), 0);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
 
     #[tokio::test]
     async fn files_e2e() {
