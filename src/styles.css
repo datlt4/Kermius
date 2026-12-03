@@ -855,3 +855,14 @@ details .field + .field { margin-top: 10px; }
 .tab-icon { width: 14px; height: 14px; flex: none; object-fit: contain; }
 .tab.drop-before { box-shadow: inset 2px 0 0 var(--accent); }
 .tab.drop-after { box-shadow: inset -2px 0 0 var(--accent); }
+
+/* group icons */
+.gmark { display: grid; place-items: center; flex: none; width: 14px; height: 14px; color: hsl(var(--h) 70% 65%); }
+.icon-picker { width: min(560px, 94vw); display: flex; flex-direction: column; max-height: min(640px, 86vh); }
+.icon-picker .search { margin: 4px 0 10px; }
+.ip-body { overflow-y: auto; flex: 1; margin: 0 -6px 12px; padding: 0 6px; }
+.ip-sec h4 { margin: 10px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.ip-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; }
+.ip-cell { height: 44px; display: grid; place-items: center; border-radius: 10px; border: 1px solid var(--border); background: hsl(var(--h) 40% 22% / 0.5); color: hsl(var(--h) 80% 75%); cursor: pointer; }
+.ip-cell:hover { border-color: hsl(var(--h) 70% 60%); }
+.ip-cell.on { border-color: hsl(var(--h) 70% 60%); box-shadow: 0 0 0 2px hsl(var(--h) 70% 60% / 0.35); }

@@ -14,7 +14,7 @@ import { bindFolderSync, listenFolderSync, loadJobs, renderFolderSync, runDueJob
 import { BUILTIN_FONTS, MOSH_SERVER_SETUP, Session, describeTarget, fontStack, isSsh, loadFont, loadPrefs, protocolLabel, type TermPrefs } from "./terminal";
 import { webLogin } from "./webapi";
 import { parseSyncConfig } from "./vaultcrypto";
-import { groupHue } from "./groupcolor";
+import { groupHue, groupIcon, groupMark, iconSvg, pickGroupIcon, setGroupIcon } from "./groupcolor";
 import { $, confirmDialog, contextMenu, esc, fuzzyBest, fuzzyScore, hue, icon, toast } from "./ui";
 
 /** Open tabs: terminals (SSH / local) and SFTP file managers. */
@@ -141,7 +141,7 @@ function renderSidebar() {
   els.side.innerHTML = `
     <div class="side-title">Groups</div>
     ${fs.map(([f, n]) => `<button class="side-item ${state.folder === f && !state.tag ? "on" : ""}" data-folder="${esc(f)}">
-        <span class="dot" style="--h:${groupHue(f)}"></span><span class="grow">${esc(f)}</span><span class="count">${n}</span></button>`).join("")}
+        ${groupMark(f)}<span class="grow">${esc(f)}</span><span class="count">${n}</span></button>`).join("")}
     <div class="side-title">Tags</div>
     <div class="tag-cloud">${ts.map(([t, n]) => `<button class="chip ${state.tag === t ? "on" : ""}" data-tag="${esc(t)}">${esc(t)} <b>${n}</b></button>`).join("")}</div>`;
   renderSyncFoot();
@@ -585,7 +585,7 @@ function sectionsHtml() {
       const hosts = byFolder.get(f)!;
       const shut = state.collapsed.has(f);
       return `<div class="sec ${shut ? "shut" : ""}">
-        <button class="sec-head" data-sec="${esc(f)}">${icon("chevron", 14)}<span class="dot" style="--h:${groupHue(f)}"></span>
+        <button class="sec-head" data-sec="${esc(f)}">${icon("chevron", 14)}${f ? groupMark(f) : `<span class="dot" style="--h:${groupHue(f)}"></span>`}
           <b>${esc(f || "No group")}</b><span class="count">${hosts.length}</span></button>
         ${shut ? "" : `<div class="grid ${state.layout}" data-drop-folder="${esc(f)}">${hosts.map(hostCard).join("")}</div>`}</div>`;
     })
@@ -601,7 +601,7 @@ function resultsHtml(groups: [string, number][], list: Host[], showGroups: boole
   return `
     ${groups.length ? `<h4 class="section">Groups</h4><div class="grid groups">${groups
       .map(([f, n]) => `<div class="card group" data-open-folder="${esc(f)}" tabindex="0">
-        <div class="avatar folder" style="--h:${groupHue(f)}">${icon("folder", 20)}</div>
+        <div class="avatar folder" style="--h:${groupHue(f)}">${iconSvg(groupIcon(f), 20)}</div>
         <div class="card-body"><div class="card-title">${esc(f)}</div><div class="card-sub">${n} host${n === 1 ? "" : "s"}</div></div></div>`)
       .join("")}</div>` : ""}
     ${list.length ? `<h4 class="section">${showGroups ? "Hosts" : `${list.length} host${list.length === 1 ? "" : "s"}`}</h4>
@@ -765,7 +765,22 @@ async function moveHost(id: string, folder: string, before: string | null) {
   }
 }
 
+/** Right-click a group (card, section header or sidebar entry) to give it an icon. */
+function groupMenu(e: MouseEvent) {
+  const t = e.target as HTMLElement;
+  const f = t.closest<HTMLElement>("[data-open-folder]")?.dataset.openFolder ?? t.closest<HTMLElement>("[data-sec]")?.dataset.sec ?? t.closest<HTMLElement>("[data-folder]")?.dataset.folder;
+  if (!f) return false;
+  e.preventDefault();
+  contextMenu(e.clientX, e.clientY, [
+    { label: "Change icon…", icon: "image", action: () => pickGroupIcon(f).then((id) => id !== null && (setGroupIcon(f, id), renderSidebar(), renderPage())) },
+    ...(groupIcon(f) ? [{ label: "Reset icon", icon: "folder", action: () => (setGroupIcon(f, ""), renderSidebar(), renderPage()) }] : []),
+  ]);
+  return true;
+}
+els.side.addEventListener("contextmenu", groupMenu);
+
 els.page.addEventListener("contextmenu", (e) => {
+  if (groupMenu(e)) return;
   const card = (e.target as HTMLElement).closest<HTMLElement>("[data-host]");
   const h = card && state.hosts.find((x) => x.id === card.dataset.host);
   if (!h) return;
