@@ -377,6 +377,8 @@ export class VncTab {
   readonly kind = "vnc";
   readonly local = false;
   state = "connecting";
+  /** User-given tab label (empty = default host name). */
+  customName = "";
   private rfb: Rfb | null = null;
   private channel: IpcChannel | null = null;
 

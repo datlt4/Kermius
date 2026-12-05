@@ -15,7 +15,7 @@ import { BUILTIN_FONTS, MOSH_SERVER_SETUP, Session, describeTarget, fontStack, i
 import { webLogin } from "./webapi";
 import { parseSyncConfig } from "./vaultcrypto";
 import { groupHue, groupIcon, groupMark, iconSvg, pickGroupIcon, setGroupIcon } from "./groupcolor";
-import { $, confirmDialog, contextMenu, esc, fuzzyBest, fuzzyScore, hue, icon, toast } from "./ui";
+import { $, confirmDialog, contextMenu, esc, fuzzyBest, fuzzyScore, hue, icon, promptDialog, toast } from "./ui";
 
 /** Open tabs: terminals (SSH / local) and SFTP file managers. */
 type Tab = Session | FilesTab | VncTab;
@@ -232,7 +232,7 @@ function renderTabs() {
       ${state.sessions
         .map(
           (s) => `<div class="tab ${state.active === s.id ? "on" : ""}" data-tab="${s.id}" draggable="${desktop}" title="${esc(s.host.username)}@${esc(s.host.address)}">
-            ${s.kind === "files" ? icon("folder", 13) : s.kind === "vnc" ? icon("monitor", 13) : ""}${ctlOf(s)?.icon ? `<img class="tab-icon" src="${esc(ctlOf(s)!.icon)}" alt="" />` : ""}<span class="st ${s.state}"></span><span class="tab-name">${esc(ctlOf(s)?.title || s.host.name)}${s.kind === "files" ? " · SFTP" : s.kind === "vnc" ? " · VNC" : ""}</span>
+            ${s.kind === "files" ? icon("folder", 13) : s.kind === "vnc" ? icon("monitor", 13) : ""}${ctlOf(s)?.icon ? `<img class="tab-icon" src="${esc(ctlOf(s)!.icon)}" alt="" />` : ""}<span class="st ${s.state}"></span><span class="tab-name">${esc(s.customName || ctlOf(s)?.title || s.host.name)}${s.kind === "files" ? " · SFTP" : s.kind === "vnc" ? " · VNC" : ""}</span>
             <button class="tab-x" data-close="${s.id}">${icon("x", 13)}</button></div>`,
         )
         .join("")}
@@ -269,7 +269,7 @@ function saveOpenTabs() {
   if (!tabsRestored || isWeb) return;
   // Control API tabs belong to the app that opened them: it reopens them itself.
   const kept = state.sessions.filter((s) => !ctlOf(s));
-  const tabs = kept.map((s) => ({ kind: s.kind, local: "local" in s && s.local, host: s.host.id }));
+  const tabs = kept.map((s) => ({ kind: s.kind, local: "local" in s && s.local, host: s.host.id, name: s.customName || "" }));
   const active = kept.findIndex((s) => s.id === state.active);
   localStorage.setItem(LAST_TABS_KEY, JSON.stringify({ tabs, active }));
 }
@@ -277,7 +277,7 @@ function saveOpenTabs() {
 function restoreTabs() {
   tabsRestored = true;
   if (localStorage.getItem(RESTORE_KEY) !== "1") return saveOpenTabs();
-  let last: { tabs: { kind: string; local: boolean; host: string }[]; active: number } | null = null;
+  let last: { tabs: { kind: string; local: boolean; host: string; name?: string }[]; active: number } | null = null;
   try {
     last = JSON.parse(localStorage.getItem(LAST_TABS_KEY) || "null");
   } catch {
@@ -285,7 +285,10 @@ function restoreTabs() {
   }
   for (const t of last?.tabs ?? []) {
     if (t.local) {
-      if (!/iPhone|iPad/i.test(navigator.userAgent)) openSession(null);
+      if (!/iPhone|iPad/i.test(navigator.userAgent)) {
+        openSession(null);
+        if (t.name) state.sessions[state.sessions.length - 1].customName = t.name;
+      }
       continue;
     }
     const h = state.hosts.find((x) => x.id === t.host);
@@ -293,6 +296,7 @@ function restoreTabs() {
     if (t.kind === "files") openFiles(h);
     else if (t.kind === "vnc") openVnc(h);
     else openSession(h);
+    if (t.name) state.sessions[state.sessions.length - 1].customName = t.name;
   }
   const want = state.sessions[last?.active ?? -1];
   activate(want?.id ?? "home");
@@ -431,6 +435,9 @@ els.tabs.addEventListener("contextmenu", (e) => {
   if (!s) return;
   e.preventDefault();
   contextMenu(e.clientX, e.clientY, [
+    { label: "Rename", icon: "edit", action: () => renameSession(s) },
+    ...(s.customName ? [{ label: "Reset name", icon: "sync", action: () => ((s.customName = ""), renderTabs()) }] : []),
+    "-" as const,
     ...(s.local ? [] : [{ label: "Retry", icon: "sync", action: () => s.connect() }]),
     { label: "Duplicate", icon: "plus", action: () => (s.kind === "files" ? openFiles(s.host) : openSession(s.local ? null : s.host)) },
     ...(s.local || s.kind === "files" || !isSsh(s.host) ? [] : [{ label: "Open SFTP", icon: "folder", action: () => openFiles(s.host) }]),
@@ -452,6 +459,21 @@ els.tabs.addEventListener("auxclick", (e) => {
   const tab = (e.target as HTMLElement).closest<HTMLElement>("[data-tab]");
   if (e.button === 1 && tab && tab.dataset.tab !== "home") closeSession(tab.dataset.tab!);
 });
+
+// Double-click a tab to rename it (right-click menu has Rename too, for phones).
+els.tabs.addEventListener("dblclick", (e) => {
+  const id = (e.target as HTMLElement).closest<HTMLElement>("[data-tab]")?.dataset.tab;
+  const s = state.sessions.find((x) => x.id === id);
+  if (s && !(e.target as HTMLElement).closest("[data-close]")) renameSession(s);
+});
+
+/** Prompt for a custom tab label (Cancel keeps the current one; "Reset name" clears it). */
+async function renameSession(s: (typeof state.sessions)[number]) {
+  const v = await promptDialog("Rename tab", "Tab label", s.customName || s.host.name);
+  if (v === null || v === (s.customName || s.host.name)) return;
+  s.customName = v;
+  renderTabs();
+}
 
 function activate(id: string) {
   state.active = id;

@@ -206,6 +206,8 @@ export class Session {
   /** `host === null` opens a local shell. */
   readonly local: boolean;
   host: Host;
+  /** User-given tab label (empty = default host name). */
+  customName = "";
 
   /** `cwd`: folder for a local terminal ("" = home); `ctl`: the tab belongs to a Control API client (Kolphin). */
   constructor(

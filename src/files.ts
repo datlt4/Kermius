@@ -92,6 +92,8 @@ export class FilesTab {
   readonly kind = "files";
   readonly local = false;
   state = "connecting";
+  /** User-given tab label (empty = default host name). */
+  customName = "";
   private sid = "";
   private panes: Record<Side, Pane>;
   private transfers: Transfer[] = [];
