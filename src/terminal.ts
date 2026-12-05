@@ -171,6 +171,9 @@ export const fixCommand = (message: string) => /`([^`]+)`/.exec(message)?.[1] ??
 export const MOSH_SERVER_SETUP =
   "if command -v apt-get >/dev/null; then sudo apt-get install -y mosh; elif command -v dnf >/dev/null; then sudo dnf install -y mosh; elif command -v pacman >/dev/null; then sudo pacman -S --needed mosh; elif command -v apk >/dev/null; then sudo apk add mosh; elif command -v brew >/dev/null; then brew install mosh; fi";
 
+/** First http(s) URL in `s` (quotes/brackets and trailing punctuation stripped). */
+export const extractUrl = (s: string) => /https?:\/\/[^\s"'<>`\]()]+/.exec(s)?.[0].replace(/[.,;:!?]+$/, "") ?? "";
+
 export class Session {
   readonly id = crypto.randomUUID();
   readonly el = document.createElement("div");
@@ -410,7 +413,10 @@ export class Session {
       return !["KeyK", "KeyT", "KeyW", "KeyF", "KeyL"].includes(e.code);
     });
     const menu = (x: number, y: number) => {
+      // Prefer the selected URL; otherwise the link under the cursor.
+      const url = extractUrl(t.getSelection()) || this.linkAt(x, y);
       contextMenu(x, y, [
+        ...(url ? [{ label: "Open link", icon: "globe", action: () => api.openExternal(url).catch((e) => toast(String(e), "err")) }] : []),
         { label: "Copy", icon: "copy", action: () => this.copySelection() },
         { label: "Paste", icon: "import", action: () => this.paste() },
         { label: "Paste image", icon: "image", action: () => this.pasteImage() },
@@ -428,6 +434,21 @@ export class Session {
       // Phones: a long press selects text (below); Android also reports it as a context menu.
       if (!coarse) menu(ev.clientX, ev.clientY);
     });
+    // Ctrl/Cmd-click opens the link under the cursor (VS Code style). Capture + stop: a TUI with
+    // mouse tracking (opencode, claude code) would otherwise eat the click as an app mouse event.
+    this.el.querySelector(".term")!.addEventListener(
+      "mousedown",
+      (e) => {
+        const ev = e as MouseEvent;
+        if ((!ev.ctrlKey && !ev.metaKey) || ev.button !== 0) return;
+        const url = this.linkAt(ev.clientX, ev.clientY);
+        if (!url) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        api.openExternal(url).catch((x) => toast(String(x), "err"));
+      },
+      true,
+    );
     // A screenshot (or any file) dragged onto the terminal is uploaded and its path typed, like the media button.
     // Desktop window drops are taken by Tauri before the page sees them; this serves iOS/iPadOS drag and drop.
     const dropBox = this.el.querySelector<HTMLElement>(".term")!;
@@ -453,7 +474,7 @@ export class Session {
       const bar = document.createElement("div");
       bar.className = "sel-bar";
       bar.hidden = true;
-      bar.innerHTML = `<button data-sel="copy">Copy</button><button data-sel="paste">Paste</button>`;
+      bar.innerHTML = `<button data-sel="copy">Copy</button><button data-sel="open">Open link</button><button data-sel="paste">Paste</button>`;
       this.el.append(bar);
       let timer = 0;
       let start = { x: 0, y: 0 };
@@ -466,6 +487,7 @@ export class Session {
       };
       const hideBar = () => {
         bar.hidden = true;
+        bar.querySelector<HTMLElement>('[data-sel="open"]')!.hidden = true;
         t.clearSelection();
       };
       const selectWord = (x: number, y: number) => {
@@ -491,6 +513,7 @@ export class Session {
       const showBar = () => {
         const pos = t.getSelectionPosition();
         if (!pos || !t.hasSelection()) return;
+        bar.querySelector<HTMLElement>('[data-sel="open"]')!.hidden = !extractUrl(t.getSelection());
         const r = this.el.querySelector(".xterm-screen")!.getBoundingClientRect();
         const base = this.el.getBoundingClientRect();
         const cellH = r.height / t.rows;
@@ -508,6 +531,10 @@ export class Session {
           const text = t.getSelection();
           if (text) api.clipboardWrite(text).then(() => toast("Copied", "ok"), (x) => toast(String(x), "err"));
         } else if (a === "paste") this.paste();
+        else if (a === "open") {
+          const u = extractUrl(t.getSelection());
+          if (u) api.openExternal(u).catch((x) => toast(String(x), "err"));
+        }
         hideBar();
       });
       termBox.addEventListener(
@@ -702,6 +729,35 @@ export class Session {
       this.el.querySelector('.keybar [data-k="Alt"]')?.classList.remove("on");
     }
     api.sshWrite(this.sid, d);
+  }
+
+  /** Cell under a client point (or null when outside the screen). */
+  private cellAt(x: number, y: number) {
+    const t = this.term;
+    const r = this.el.querySelector(".xterm-screen")?.getBoundingClientRect();
+    if (!r || x < r.left || x >= r.right || y < r.top || y >= r.bottom) return null;
+    const col = Math.min(t.cols - 1, Math.floor(((x - r.left) / r.width) * t.cols));
+    const row = Math.min(t.rows - 1, Math.floor(((y - r.top) / r.height) * t.rows)) + t.buffer.active.viewportY;
+    return { col, row };
+  }
+
+  /** URL under a client point (for Ctrl/Cmd-click and the right-click menu). */
+  private linkAt(x: number, y: number) {
+    const c = this.cellAt(x, y);
+    if (!c) return "";
+    const buf = this.term.buffer.active;
+    // A wrapped link lives on several buffer lines: join them before matching.
+    let row = c.row;
+    while (row > 0 && buf.getLine(row)?.isWrapped) row--;
+    let text = "";
+    for (;;) {
+      const line = buf.getLine(row);
+      if (!line) break;
+      text += line.translateToString(false);
+      if (!line.isWrapped || text.length > 4096) break;
+      row++;
+    }
+    return extractUrl(text);
   }
 
   /** Connect now; also used by Retry (keeps the backoff position, so a failure waits for the next step).
