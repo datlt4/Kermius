@@ -1542,14 +1542,8 @@ function renderEditor() {
       <div class="panel">
         <h5>${PROTOCOLS.find(([p]) => p === proto)![1]}</h5>
         <label class="field" ${proto === "serial" ? "" : "hidden"}><span>Baud rate</span><select id="e-baud">${BAUDS.map((b) => `<option ${b === (h.baud || 115200) ? "selected" : ""}>${b}</option>`).join("")}</select></label>
-        <div class="field-row" ${proto === "serial" ? "hidden" : ""}>
-          <label class="field grow"><span>Username${proto === "vnc" ? " (if the server asks)" : proto === "telnet" ? " (typed at the login prompt)" : ""}</span><input id="e-user" value="${esc(h.username)}" spellcheck="false" /></label>
-          <label class="field" style="width:96px"><span>${proto === "mosh" ? "SSH port" : "Port"}</span><input id="e-port" type="number" value="${h.port}" /></label>
-        </div>
-        <div class="field-row" ${proto === "ssh" && !isWeb ? "" : "hidden"}>
-          <label class="field grow"><span>Teleport proxy <small class="muted">optional; Address is then the node name</small></span><input id="e-tp-proxy" value="${esc(h.teleportProxy ?? "")}" placeholder="teleport.example.com" spellcheck="false" /></label>
-          <label class="field" style="width:140px"><span>Teleport user</span><input id="e-tp-user" value="${esc(h.teleportUser ?? "")}" placeholder="= Username" spellcheck="false" /></label>
-        </div>
+        <label class="field" ${proto === "serial" ? "hidden" : ""}><span>Username${proto === "vnc" ? " (if the server asks)" : proto === "telnet" ? " (typed at the login prompt)" : ""}</span><input id="e-user" value="${esc(h.username)}" spellcheck="false" /></label>
+        <label class="field" ${proto === "serial" ? "hidden" : ""}><span>${proto === "mosh" ? "SSH port" : "Port"}</span><input id="e-port" type="number" value="${h.port}" /></label>
         <div ${isSsh(h) ? "" : "hidden"}>${credentialPickers(h.identityId, h.keyId, keychain)}</div>
         <div class="vnc-opts" ${proto === "vnc" ? "" : "hidden"}>
           <label class="toggle-row"><span><b>Allow control</b><small class="muted">Mouse and keyboard; off = view only</small></span><input type="checkbox" class="toggle" id="e-vnc-control" ${h.viewOnly ? "" : "checked"} /></label>
@@ -1562,6 +1556,11 @@ function renderEditor() {
         <details ${h.privateKey ? "open" : ""} ${isSsh(h) ? "" : "hidden"}><summary>Private key</summary>
           <label class="field"><textarea id="e-key" rows="4" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" spellcheck="false">${esc(h.privateKey)}</textarea></label>
           <label class="field"><span>Key passphrase</span><input id="e-keypass" type="password" value="${esc(h.keyPassphrase)}" /></label>
+        </details>
+        <details ${(h.teleportProxy || h.teleportUser) ? "open" : ""} ${proto === "ssh" && !isWeb ? "" : "hidden"}><summary>Teleport proxy <small class="muted">optional; Address is then the node name</small></summary>
+          <label class="field"><span>Proxy address</span><input id="e-tp-proxy" value="${esc(h.teleportProxy ?? "")}" placeholder="teleport.example.com" spellcheck="false" /></label>
+          <label class="field"><span>Teleport user</span><input id="e-tp-user" value="${esc(h.teleportUser ?? "")}" placeholder="= Username" spellcheck="false" /></label>
+          <div><small class="muted">The host Password above is typed here automatically; only the OTP code is asked.</small></div>
         </details>
         <div class="cred-actions" ${isSsh(h) ? "" : "hidden"}>
           <button class="btn ghost sm" data-ed="to-keychain" title="Move these credentials into an identity, shared by other hosts and synced">${icon("key", 14)} Save to Keychain</button>

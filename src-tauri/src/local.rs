@@ -50,7 +50,7 @@ pub fn spawn(
     flow: Arc<Flow>,
     cwd: Option<String>,
 ) -> Result<mpsc::UnboundedSender<Cmd>, String> {
-    spawn_cmd(shell(), cols, rows, on_data, on_status, flow, cwd, None).map(|(tx, _)| tx)
+    spawn_cmd(shell(), cols, rows, on_data, on_status, flow, cwd, None, None).map(|(tx, _)| tx)
 }
 
 /// Like `spawn`, for the Control API: `argv` (when given) runs through the login shell, which then stays
@@ -67,6 +67,7 @@ pub fn spawn_controlled(
     argv: Option<Vec<String>>,
     env: Vec<(String, String)>,
     watch: Watch,
+    auto_answer: Option<AutoAnswer>,
 ) -> Result<(mpsc::UnboundedSender<Cmd>, Idle), String> {
     let mut cmd = shell();
     if let Some(argv) = argv.filter(|a| !a.is_empty()) {
@@ -85,7 +86,7 @@ pub fn spawn_controlled(
     for (k, v) in env {
         cmd.env(k, v);
     }
-    let (tx, idle) = spawn_cmd(cmd, cols, rows, on_data, on_status, flow, cwd, Some(watch))?;
+    let (tx, idle) = spawn_cmd(cmd, cols, rows, on_data, on_status, flow, cwd, Some(watch), auto_answer)?;
     Ok((tx, idle.unwrap_or_else(|| Arc::new(|| true))))
 }
 
@@ -225,6 +226,15 @@ fn file_url_path(url: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// A one-shot answer typed into the PTY when its output shows `prompt` (case-insensitive):
+/// the saved Teleport password at `tsh login`'s password prompt, so only the OTP code is asked
+/// by hand. Sent at most once per spawn: a wrong password re-prompts, and must be typed by hand
+/// (re-sending in a loop could lock the account).
+pub struct AutoAnswer {
+    pub prompt: Vec<u8>,
+    pub answer: Vec<u8>,
+}
+
 /// Run `program args` in a local PTY (e.g. mosh).
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn spawn_program(
@@ -235,10 +245,11 @@ pub fn spawn_program(
     on_data: Channel<InvokeResponseBody>,
     on_status: Channel<Status>,
     flow: Arc<Flow>,
+    auto_answer: Option<AutoAnswer>,
 ) -> Result<mpsc::UnboundedSender<Cmd>, String> {
     let mut cmd = CommandBuilder::new(program);
     cmd.args(args);
-    spawn_cmd(cmd, cols, rows, on_data, on_status, flow, None, None).map(|(tx, _)| tx)
+    spawn_cmd(cmd, cols, rows, on_data, on_status, flow, None, None, auto_answer).map(|(tx, _)| tx)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -251,6 +262,7 @@ fn spawn_cmd(
     flow: Arc<Flow>,
     cwd: Option<String>,
     watch: Option<Watch>,
+    auto_answer: Option<AutoAnswer>,
 ) -> Result<(mpsc::UnboundedSender<Cmd>, Option<Idle>), String> {
     let e = |err: anyhow::Error| err.to_string();
     let pair = native_pty_system().openpty(size(cols, rows)).map_err(e)?;
@@ -323,8 +335,12 @@ fn spawn_cmd(
         });
     }
 
+    let (tx, mut rx) = mpsc::unbounded_channel();
     let status = on_status.clone();
     let osc_cb = on_cwd.clone();
+    // One-shot auto-answer (the saved Teleport password): the reader thread sees every byte.
+    let answer_tx = tx.clone();
+    let answer_status = on_status.clone();
     // A pty hands over a few KB per read: a busy build would become thousands of IPC messages a second, each an
     // ArrayBuffer the page must allocate and collect. The reader passes chunks on; the sender merges what arrives
     // within a few ms (like the SSH path) into one message.
@@ -332,6 +348,8 @@ fn spawn_cmd(
     std::thread::spawn(move || {
         let mut buf = vec![0u8; 64 * 1024];
         let mut osc7 = Osc7::default();
+        let mut answered = auto_answer.is_none();
+        let mut tail: Vec<u8> = Vec::new();
         loop {
             // Stop reading while the UI is behind: the shell's writes then block (backpressure).
             if flow.blocked() {
@@ -339,6 +357,20 @@ fn spawn_cmd(
             }
             let Ok(n @ 1..) = reader.read(&mut buf) else { break };
             flow.sent(n);
+            if !answered {
+                if let Some(a) = auto_answer.as_ref() {
+                    // The prompt may arrive split over reads: match against the recent tail.
+                    tail.extend_from_slice(&buf[..n]);
+                    if tail.len() > 1024 {
+                        tail.drain(..tail.len() - 1024);
+                    }
+                    if tail.len() >= a.prompt.len() && tail.windows(a.prompt.len()).any(|w| w.eq_ignore_ascii_case(&a.prompt)) {
+                        answered = true;
+                        let _ = answer_tx.send(Cmd::Data(a.answer.clone()));
+                        let _ = answer_status.send(Status::Log { message: "Saved Teleport password entered; type your OTP code".into() });
+                    }
+                }
+            }
             if let Some(cb) = &osc_cb {
                 *ready.last_output.lock() = std::time::Instant::now();
                 for p in osc7.feed(&buf[..n]) {
@@ -372,7 +404,6 @@ fn spawn_cmd(
     });
     let _ = on_status.send(Status::Connected);
 
-    let (tx, mut rx) = mpsc::unbounded_channel();
     tauri::async_runtime::spawn(async move {
         while let Some(cmd) = rx.recv().await {
             match cmd {
@@ -417,7 +448,7 @@ mod tests {
         let status: Channel<Status> = Channel::new(|_| Ok(()));
         let watch = Watch { on_cwd: Box::new(|_| {}), on_exit: Box::new(|| {}) };
         let argv = vec!["seq".to_string(), "1".into(), N.to_string()];
-        let (_tx, _idle) = spawn_controlled(120, 30, data, status, Arc::new(Flow::default()), None, Some(argv), Vec::new(), watch).unwrap();
+        let (_tx, _idle) = spawn_controlled(120, 30, data, status, Arc::new(Flow::default()), None, Some(argv), Vec::new(), watch, None).unwrap();
         let marker = b"[exited with status 0]";
         let t0 = std::time::Instant::now();
         while !seen.lock().windows(marker.len()).any(|w| w == marker) {

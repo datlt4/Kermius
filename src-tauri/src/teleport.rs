@@ -187,6 +187,18 @@ pub fn login_args(host: &Host) -> Vec<String> {
     vec!["login".into(), format!("--proxy={}", proxy_addr(&host.teleport_proxy)), format!("--user={}", user(host))]
 }
 
+/// The host's saved password, typed once at `tsh login`'s password prompt (None: no password
+/// saved, ask as before). Only the OTP code is then still typed by hand. The host password is
+/// unused for Teleport SSH auth (certificates), so it doubles as the Teleport login password.
+pub fn login_auto_answer(host: &Host) -> Option<crate::local::AutoAnswer> {
+    if host.password.is_empty() {
+        return None;
+    }
+    let mut answer = host.password.as_bytes().to_vec();
+    answer.push(b'\r');
+    Some(crate::local::AutoAnswer { prompt: b"password for teleport user".to_vec(), answer })
+}
+
 pub type Stream = tokio::io::Join<ChildStdout, ChildStdin>;
 
 /// `tsh proxy ssh login@node`: a byte stream to the node's SSH server. The child dies with it.

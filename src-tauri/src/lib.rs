@@ -357,7 +357,7 @@ fn ssh_connect(
     Ok(sid)
 }
 
-/// `tsh login` for a Teleport host in a terminal (password, OTP); the UI reconnects when it exits.
+/// `tsh login` for a Teleport host in a terminal (saved password typed automatically, OTP by hand); the UI reconnects when it exits.
 #[tauri::command]
 async fn teleport_login(
     state: State<'_, AppState>,
@@ -381,7 +381,7 @@ async fn teleport_login(
         });
         let (tsh, _) = teleport::tsh(&host.teleport_proxy, &log).await?;
         let flow = Arc::new(ssh::Flow::default());
-        let tx = local::spawn_program(&tsh.to_string_lossy(), &teleport::login_args(&host), cols, rows, on_data, on_status, flow.clone())?;
+        let tx = local::spawn_program(&tsh.to_string_lossy(), &teleport::login_args(&host), cols, rows, on_data, on_status, flow.clone(), teleport::login_auto_answer(&host))?;
         let sid = uuid::Uuid::new_v4().to_string();
         state.sessions.lock().insert(sid.clone(), (tx, flow));
         Ok(sid)
@@ -568,7 +568,7 @@ fn spawn_mosh(
     }
     args.push(target);
     let _ = on_status.send(ssh::Status::Log { message: format!("Starting mosh {}", args.join(" ")) });
-    local::spawn_program("mosh", &args, cols, rows, on_data, on_status, flow)
+    local::spawn_program("mosh", &args, cols, rows, on_data, on_status, flow, None)
 }
 
 #[cfg(desktop)]
@@ -729,7 +729,7 @@ fn control_open(
     {
         let ctl = app.state::<control::Control>();
         let flow = Arc::new(ssh::Flow::default());
-        let (tx, idle) = local::spawn_controlled(cols, rows, on_data, on_status, flow.clone(), Some(cwd), Some(argv), env.into_iter().collect(), ctl.watch(&session))?;
+        let (tx, idle) = local::spawn_controlled(cols, rows, on_data, on_status, flow.clone(), Some(cwd), Some(argv), env.into_iter().collect(), ctl.watch(&session), None)?;
         ctl.bind(&session, tx.clone(), idle);
         let sid = uuid::Uuid::new_v4().to_string();
         state.sessions.lock().insert(sid.clone(), (tx, flow));

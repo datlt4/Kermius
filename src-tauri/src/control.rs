@@ -320,7 +320,7 @@ mod tests {
                     });
                     let status: Channel<Status> = Channel::new(|_| Ok(()));
                     let env = env.into_iter().collect();
-                    let (tx, idle) = crate::local::spawn_controlled(120, 30, data, status, Arc::new(Flow::default()), Some(cwd), Some(argv), env, ctl.watch(&session)).unwrap();
+                    let (tx, idle) = crate::local::spawn_controlled(120, 30, data, status, Arc::new(Flow::default()), Some(cwd), Some(argv), env, ctl.watch(&session), None).unwrap();
                     ptys.lock().insert(session.clone(), tx.clone());
                     ctl.bind(&session, tx, idle);
                 }

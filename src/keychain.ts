@@ -215,12 +215,12 @@ function identityDialog(i: Identity, ctx: KeychainCtx) {
 /** Host editor fields: identity + key pickers. */
 export function credentialPickers(identityId: string, keyId: string, ctx: KeychainCtx) {
   const opt = (id: string, label: string, sel: string) => `<option value="${id}" ${id === sel ? "selected" : ""}>${esc(label)}</option>`;
-  return `<div class="field-row">
-    <label class="field grow"><span>Identity</span><select id="e-identity"><option value="">None</option>${[...ctx.identities()]
+  return `<div style="display:flex;flex-direction:column;gap:12px">
+    <label class="field"><span>Identity</span><select id="e-identity"><option value="">None</option>${[...ctx.identities()]
       .sort(byLabel)
       .map((i) => opt(i.id, `${i.label} (${i.username})`, identityId))
       .join("")}</select></label>
-    <label class="field grow"><span>Key</span><select id="e-keyid"><option value="">${identityId ? "From identity" : "None"}</option>${[...ctx.keys()]
+    <label class="field"><span>Key</span><select id="e-keyid"><option value="">${identityId ? "From identity" : "None"}</option>${[...ctx.keys()]
       .sort(byLabel)
       .map((k) => opt(k.id, k.label, keyId))
       .join("")}</select></label></div>`;
