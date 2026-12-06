@@ -493,9 +493,10 @@ function goHome() {
   activate("home");
 }
 
-function openSession(h: Host | null, cwd = "") {
+function openSession(h: Host | null, cwd = "", teleportLogin = false) {
   if (h?.protocol === "vnc") return openVnc(h);
   const s = new Session(h, renderTabs, (x) => closeSession(x.id), cwd);
+  s.tpLogin = teleportLogin;
   state.sessions.push(s);
   s.mount(els.terms);
   els.shell.classList.remove("side-open");
@@ -521,6 +522,8 @@ els.terms.addEventListener("kermius-files", (e) => openFiles((e as CustomEvent).
 els.terms.addEventListener("kermius-host-saved", () => reload().then(scheduleSync));
 // Edit host from a failed connection: the editor opens over the tab; saving updates the tab's host.
 els.terms.addEventListener("kermius-edit-host", (e) => openEditor((e as CustomEvent).detail.host as Host));
+// Log in to Teleport again without dropping the open session: a new tab logs in, then connects.
+els.terms.addEventListener("kermius-teleport-login", (e) => openSession((e as CustomEvent).detail.host as Host, "", true));
 
 function closeSession(id: string) {
   const i = state.sessions.findIndex((s) => s.id === id);
@@ -1543,6 +1546,10 @@ function renderEditor() {
           <label class="field grow"><span>Username${proto === "vnc" ? " (if the server asks)" : proto === "telnet" ? " (typed at the login prompt)" : ""}</span><input id="e-user" value="${esc(h.username)}" spellcheck="false" /></label>
           <label class="field" style="width:96px"><span>${proto === "mosh" ? "SSH port" : "Port"}</span><input id="e-port" type="number" value="${h.port}" /></label>
         </div>
+        <div class="field-row" ${proto === "ssh" && !isWeb ? "" : "hidden"}>
+          <label class="field grow"><span>Teleport proxy <small class="muted">optional; Address is then the node name</small></span><input id="e-tp-proxy" value="${esc(h.teleportProxy ?? "")}" placeholder="teleport.example.com" spellcheck="false" /></label>
+          <label class="field" style="width:140px"><span>Teleport user</span><input id="e-tp-user" value="${esc(h.teleportUser ?? "")}" placeholder="= Username" spellcheck="false" /></label>
+        </div>
         <div ${isSsh(h) ? "" : "hidden"}>${credentialPickers(h.identityId, h.keyId, keychain)}</div>
         <div class="vnc-opts" ${proto === "vnc" ? "" : "hidden"}>
           <label class="toggle-row"><span><b>Allow control</b><small class="muted">Mouse and keyboard; off = view only</small></span><input type="checkbox" class="toggle" id="e-vnc-control" ${h.viewOnly ? "" : "checked"} /></label>
@@ -1559,6 +1566,7 @@ function renderEditor() {
         <div class="cred-actions" ${isSsh(h) ? "" : "hidden"}>
           <button class="btn ghost sm" data-ed="to-keychain" title="Move these credentials into an identity, shared by other hosts and synced">${icon("key", 14)} Save to Keychain</button>
           ${isWeb ? "" : `<button class="btn ghost sm" data-ed="test">${icon("plug", 14)} Test connection</button>`}
+          ${isWeb || !h.teleportProxy ? "" : `<button class="btn ghost sm" data-ed="tp-config" title="OpenSSH config for VS Code Remote-SSH or ssh, using Kermius' tsh">${icon("copy", 14)} Copy SSH config</button>`}
         </div>
         <pre class="test-log" hidden></pre>
       </div>
@@ -1633,6 +1641,8 @@ function readEditor() {
   h.jumpChain = [...els.drawer.querySelectorAll<HTMLSelectElement>("[data-jc]")].map((s) => s.value);
   h.jumpHostId = "";
   h.proxy = v("e-proxy").trim();
+  h.teleportProxy = v("e-tp-proxy").trim();
+  h.teleportUser = v("e-tp-user").trim();
   h.agentForward = $<HTMLInputElement>("#e-agent", els.drawer).checked;
   h.env = v("e-env").trim();
   h.startupSnippetId = v("e-snippet");
@@ -1691,6 +1701,15 @@ els.drawer.addEventListener("click", async (e) => {
       readEditor();
       h.jumpChain = jumpChainOf(h).filter((_, i) => i !== +b.dataset.i!);
       return renderEditor();
+    case "tp-config":
+      readEditor();
+      try {
+        await api.clipboardWrite(await api.teleportSshConfig(h));
+        toast("SSH config copied: paste it into ~/.ssh/config", "ok");
+      } catch (err) {
+        toast(String(err), "err");
+      }
+      return;
     case "to-keychain":
       readEditor();
       return credentialsToKeychain(h);

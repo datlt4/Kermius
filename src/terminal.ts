@@ -161,6 +161,7 @@ export function describeTarget(h: Host) {
   const user = h.username ? `${h.username}@` : "";
   if (h.protocol === "telnet") return `telnet ${h.address}:${h.port || 23}`;
   if (h.protocol === "mosh") return `mosh ${user}${h.address}`;
+  if (h.teleportProxy) return `${user}${h.address} via Teleport ${h.teleportProxy}`;
   return `${user}${h.address}:${h.port}`;
 }
 
@@ -205,6 +206,12 @@ export class Session {
   private alt = false;
   private resizeTimer = 0;
   private ctlUsed = false;
+  /** Teleport: the next connect runs `tsh login` in this tab, then connects. */
+  tpLogin = false;
+  private tpTimer = 0;
+  /** Expiry warnings already given for `tpUntil` (1: soon, 2: expired). */
+  private tpWarned = 0;
+  private tpUntil = 0;
 
   /** `host === null` opens a local shell. */
   readonly local: boolean;
@@ -242,7 +249,8 @@ export class Session {
         <button data-t="snippets" title="Run a snippet">${icon("code", 15)}</button>
         ${host.protocol === "mosh" ? "" : `<button data-t="upload" title="Upload a file to the host">${icon("image", 15)}</button>
         <button data-t="paste-img" title="Paste image from clipboard">${icon("paste", 15)}</button>`}
-        <button data-t="password" title="Type password (e.g. for sudo)" disabled>${icon("key", 15)}</button>`
+        <button data-t="password" title="Type password (e.g. for sudo)" disabled>${icon("key", 15)}</button>
+        ${host.teleportProxy ? `<button data-t="tp-login" class="tp-exp" title="Teleport login time left; click to log in again (new tab)" hidden></button>` : ""}`
         : host
         ? `<button data-t="snippets" title="Run a snippet">${icon("code", 15)}</button>
         <button data-t="password" title="Type password" disabled>${icon("key", 15)}</button>`
@@ -672,12 +680,17 @@ export class Session {
       else if (a === "paste-img") this.pasteImage();
       else if (a === "password") this.sendPassword();
       else if (a === "insert-path") this.insertPath();
+      else if (a === "tp-login") this.el.dispatchEvent(new CustomEvent("kermius-teleport-login", { bubbles: true, detail: { host: this.host } }));
     });
     this.overlay.addEventListener("click", (e) => {
       const a = (e.target as HTMLElement).closest("button")?.dataset.a;
       if (a === "retry") this.connect();
       else if (a === "edit") this.el.dispatchEvent(new CustomEvent("kermius-edit-host", { bubbles: true, detail: { host: this.host } }));
       else if (a === "trust") api.trustNewHostKey(this.host.id).then(() => this.connect());
+      else if (a === "tp-login") {
+        this.tpLogin = true;
+        this.connect();
+      }
       else if (a === "copy-fix") api.clipboardWrite(fixCommand(this.error)).then(() => toast("Command copied; paste it into a terminal on this computer", "ok"));
       else if (a === "mosh-server") api.clipboardWrite(MOSH_SERVER_SETUP).then(() => toast(`Command copied; run it on ${this.host.name}`, "ok"));
       else if (a === "close") this.onClose(this);
@@ -822,10 +835,16 @@ export class Session {
       if (s.type === "log") return this.addLog(s.message);
       if (s.type === "upload") return this.showProgress(s.progress);
       if (s.type === "connected") {
+        if (!this.tpLogin && this.host.teleportProxy) this.watchTeleport();
         this.retryStep = 0;
         this.refreshPasswordButton();
         this.setState("connected");
         this.term.focus();
+      } else if (s.type === "closed" && this.tpLogin) {
+        // tsh login finished: connect for real (a failed login shows the login button again).
+        this.tpLogin = false;
+        this.term.write("\r\n");
+        this.connect();
       } else if (s.type === "closed") this.setState("closed");
       else if (s.type === "error") this.fail(s.message);
     };
@@ -838,7 +857,9 @@ export class Session {
         ? await api.controlOpen(cols, rows, onData, onStatus, this.cwd, ctl)
         : this.local
           ? await api.localOpen(cols, rows, onData, onStatus, this.cwd)
-          : await api.sshConnect(this.host.id, cols, rows, onData, onStatus);
+          : this.tpLogin
+            ? await api.teleportLogin(this.host.id, cols, rows, onData, onStatus)
+            : await api.sshConnect(this.host.id, cols, rows, onData, onStatus);
     } catch (e) {
       if (gen === this.gen) this.fail(String(e));
     }
@@ -892,7 +913,7 @@ export class Session {
       this.setState("error");
       return;
     }
-    if (!this.local && !message.startsWith("HOSTKEY_MISMATCH") && !fixCommand(message)) {
+    if (!this.local && !message.startsWith("HOSTKEY_MISMATCH") && !message.startsWith("TELEPORT_LOGIN") && !fixCommand(message)) {
       const delay = Session.DELAYS[Math.min(this.retryStep, Session.DELAYS.length - 1)];
       this.retryStep++;
       this.retryAt = Date.now() + delay * 1000;
@@ -972,10 +993,11 @@ export class Session {
            <p class="muted small">Only trust this if you reinstalled the server or its IP moved to a new machine (DHCP). If in doubt, check with the server admin first.</p></div>`
         : "";
       this.overlay.innerHTML = `<div class="ov-card">${avatar}<h3>${esc(h.name)}</h3>${this.local ? "" : `<p class="muted">${target}</p>`}
-        <p class="err">${esc(this.error.replace(/^HOSTKEY_MISMATCH: /, "⚠ ").split("\n")[0])}</p>
+        <p class="err">${esc(this.error.replace(/^HOSTKEY_MISMATCH: /, "⚠ ").replace(/^TELEPORT_LOGIN: /, "").split("\n")[0])}</p>
         ${fpRow}
         <p class="countdown muted"></p>
         <div class="row">${mismatch ? `<button class="btn danger" data-a="trust">Trust new key</button>` : ""}
+        ${this.error.startsWith("TELEPORT_LOGIN") ? `<button class="btn primary" data-a="tp-login">Log in to Teleport</button>` : ""}
         ${fixCommand(this.error) ? `<button class="btn" data-a="copy-fix">Copy command</button>` : ""}
         <button class="btn primary" data-a="retry">Retry</button>${this.local ? "" : `<button class="btn ghost" data-a="edit">Edit host</button>`}<button class="btn ghost" data-a="close">Close</button></div>
         ${this.local ? "" : this.logsHtml()}</div>`;
@@ -1144,7 +1166,34 @@ export class Session {
     this.refit();
   }
 
+  /** Teleport: show the login time left on the tab and warn before it ends (re-read, so a new login counts). */
+  private watchTeleport() {
+    clearInterval(this.tpTimer);
+    const tick = async () => {
+      const until = (await api.teleportValidUntil(this.host).catch(() => null)) ?? 0;
+      if (until !== this.tpUntil) (this.tpUntil = until), (this.tpWarned = 0);
+      const btn = this.el.querySelector<HTMLElement>(".tp-exp");
+      if (!btn || !until) return;
+      const left = until - Date.now();
+      const m = Math.max(0, Math.floor(left / 60e3));
+      btn.hidden = false;
+      btn.textContent = left > 0 ? `Teleport ${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m` : "Teleport expired";
+      btn.classList.toggle("warn", left < 15 * 60e3);
+      const source = `Teleport · ${this.host.teleportProxy}`;
+      if (left <= 0 && this.tpWarned < 2) {
+        this.tpWarned = 2;
+        notify("warn", source, "Teleport login expired: new connections need a new login (click the Teleport timer on a tab)");
+      } else if (left < 15 * 60e3 && this.tpWarned < 1) {
+        this.tpWarned = 1;
+        notify("warn", source, "Teleport login ends in less than 15 minutes: click the Teleport timer on a tab to log in again");
+      }
+    };
+    tick();
+    this.tpTimer = window.setInterval(tick, 30e3);
+  }
+
   dispose() {
+    clearInterval(this.tpTimer);
     this.clearRetry();
     this.gen++;
     this.resizeObserver?.disconnect();

@@ -39,6 +39,10 @@ pub struct Host {
     pub jump_host_id: String,
     /// SSH: `socks5://[user:pass@]host:port` or `http://[user:pass@]host:port`.
     pub proxy: String,
+    /// SSH: reach the host (a node name) through this Teleport proxy, `host[:port]`.
+    pub teleport_proxy: String,
+    /// Teleport user (empty: the SSH username).
+    pub teleport_user: String,
     /// SSH: forward the local ssh-agent to the host.
     pub agent_forward: bool,
     /// SSH: environment variables sent before the shell starts, one `NAME=value` per line.

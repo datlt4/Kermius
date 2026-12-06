@@ -25,6 +25,9 @@ pub struct Client {
     log: Logger,
     /// The jump host connection this one runs through; kept alive with it.
     _jump: Option<Arc<Handle<Client>>>,
+    /// The `tsh proxy ssh` carrying a Teleport connection; killed with it.
+    #[cfg(desktop)]
+    _tsh: Option<tokio::process::Child>,
 }
 
 impl client::Handler for Client {
@@ -115,15 +118,46 @@ fn connect_depth(
 }
 
 async fn connect_inner(store: Arc<Store>, host: &Host, log: Logger, depth: u32) -> Result<Handle<Client>, String> {
-    let config = Arc::new(client::Config {
+    let teleport = !host.teleport_proxy.trim().is_empty();
+    let mut config = client::Config {
         keepalive_interval: Some(Duration::from_secs(30)),
         keepalive_max: 5,
         nodelay: true,
         ..Default::default()
-    });
+    };
+    // Teleport nodes present only host certificates.
+    if teleport {
+        config.preferred.host_key_certificates = config.preferred.key.clone();
+    }
+    let config = Arc::new(config);
     log(format!("Starting a new connection to \"{}\" port {}", host.address, host.port));
-    let mut handler = Client { store: store.clone(), known_id: known_id(host), mismatch: None, log: log.clone(), _jump: None };
+    let mut handler = Client {
+        store: store.clone(),
+        known_id: known_id(host),
+        mismatch: None,
+        log: log.clone(),
+        _jump: None,
+        #[cfg(desktop)]
+        _tsh: None,
+    };
+    #[cfg(not(desktop))]
+    if teleport {
+        return Err("Teleport hosts can only be opened on a computer (they need tsh)".into());
+    }
+    #[cfg(desktop)]
+    let mut teleport_creds = None;
     let connecting = async {
+        #[cfg(desktop)]
+        if teleport {
+            let tuser = crate::teleport::user(host);
+            // Check the login first: no point starting tsh without one.
+            teleport_creds = Some(crate::teleport::creds(&host.teleport_proxy, &tuser)?);
+            let (tsh, ver) = crate::teleport::tsh(&host.teleport_proxy, &log).await?;
+            log(format!("Connecting to node \"{}\" through Teleport {} (tsh {ver}) as {tuser}", host.address, crate::teleport::proxy_addr(&host.teleport_proxy)));
+            let (child, stream) = crate::teleport::open(&tsh, host, &log)?;
+            handler._tsh = Some(child);
+            return Ok(tokio::time::timeout(Duration::from_secs(30), client::connect_stream(config, stream, handler)).await);
+        }
         // The last hop of the chain is reached through the hops before it.
         let chain = if host.jump_chain.is_empty() {
             Some(host.jump_host_id.clone()).filter(|j| !j.is_empty()).into_iter().collect()
@@ -182,6 +216,16 @@ async fn connect_inner(store: Arc<Store>, host: &Host, log: Logger, depth: u32) 
     log("Encrypted channel established".into());
     let user = host.username.clone();
     let err = |e: russh::Error| e.to_string();
+
+    #[cfg(desktop)]
+    if let Some((key, cert)) = teleport_creds {
+        log(format!("Authenticating as \"{user}\" with the Teleport certificate"));
+        if handle.authenticate_openssh_cert(&user, Arc::new(key), cert).await.map_err(err)?.success() {
+            log("Authenticated with the Teleport certificate".into());
+            return Ok(handle);
+        }
+        return Err(format!("Teleport refused login \"{user}\" on this node (not in your role's logins?)"));
+    }
 
     if !host.private_key.trim().is_empty() {
         let pass = Some(host.key_passphrase.as_str()).filter(|p| !p.is_empty());

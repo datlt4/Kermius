@@ -20,6 +20,8 @@ mod update;
 mod wol;
 mod store;
 mod sync;
+#[cfg(desktop)]
+mod teleport;
 mod termix;
 mod tunnel;
 
@@ -353,6 +355,61 @@ fn ssh_connect(
     let sid = uuid::Uuid::new_v4().to_string();
     state.sessions.lock().insert(sid.clone(), (tx, flow));
     Ok(sid)
+}
+
+/// `tsh login` for a Teleport host in a terminal (password, OTP); the UI reconnects when it exits.
+#[tauri::command]
+async fn teleport_login(
+    state: State<'_, AppState>,
+    host_id: String,
+    cols: u32,
+    rows: u32,
+    on_data: Channel<InvokeResponseBody>,
+    on_status: Channel<ssh::Status>,
+) -> Res<String> {
+    #[cfg(not(desktop))]
+    {
+        let _ = (state, host_id, cols, rows, on_data, on_status);
+        return Err("Teleport hosts can only be opened on a computer".into());
+    }
+    #[cfg(desktop)]
+    {
+        let host = state.host(&host_id)?;
+        let status = on_status.clone();
+        let log: ssh::Logger = Arc::new(move |message| {
+            let _ = status.send(ssh::Status::Log { message });
+        });
+        let (tsh, _) = teleport::tsh(&host.teleport_proxy, &log).await?;
+        let flow = Arc::new(ssh::Flow::default());
+        let tx = local::spawn_program(&tsh.to_string_lossy(), &teleport::login_args(&host), cols, rows, on_data, on_status, flow.clone())?;
+        let sid = uuid::Uuid::new_v4().to_string();
+        state.sessions.lock().insert(sid.clone(), (tx, flow));
+        Ok(sid)
+    }
+}
+
+/// When the Teleport login of a host ends (unix ms; None: not logged in).
+#[tauri::command]
+fn teleport_valid_until(host: Host) -> Option<i64> {
+    #[cfg(desktop)]
+    return teleport::valid_until(&host.teleport_proxy, &teleport::user(&host)).map(|s| s as i64 * 1000);
+    #[cfg(not(desktop))]
+    {
+        let _ = host;
+        None
+    }
+}
+
+/// OpenSSH config block for a Teleport host (VS Code Remote-SSH).
+#[tauri::command]
+async fn teleport_ssh_config(host: Host) -> Res<String> {
+    #[cfg(desktop)]
+    {
+        let (tsh, _) = teleport::tsh(&host.teleport_proxy, &ssh::no_log()).await?;
+        Ok(teleport::ssh_config(&tsh, &host))
+    }
+    #[cfg(not(desktop))]
+    Err(format!("Teleport needs a computer ({})", host.name))
 }
 
 #[tauri::command]
@@ -1523,6 +1580,9 @@ pub fn run() {
             clipboard_write_secret,
             clipboard_read,
             ssh_connect,
+            teleport_login,
+            teleport_valid_until,
+            teleport_ssh_config,
             local_open,
             control_open,
             control_ready,

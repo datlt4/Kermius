@@ -38,6 +38,10 @@ export interface Host {
   jumpChain?: string[];
   /** SSH: socks5://[user:pass@]host:port or http://… */
   proxy?: string;
+  /** SSH: Teleport proxy (host[:port]); the address is then a Teleport node name. */
+  teleportProxy?: string;
+  /** Teleport user (empty: the SSH username). */
+  teleportUser?: string;
   agentForward?: boolean;
   /** SSH: NAME=value per line. */
   env?: string;
@@ -331,6 +335,11 @@ const tauriApi = {
   /** Secrets: wiped from the clipboard after 30s. Use for passwords and private keys. */
   clipboardWriteSecret: (text: string) => invoke<void>("clipboard_write_secret", { text }),
   sshTest: (host: Host) => invoke<string[]>("ssh_test", { host }),
+  teleportLogin: (hostId: string, cols: number, rows: number, onData: Channel<ArrayBuffer>, onStatus: Channel<Status>) =>
+    invoke<string>("teleport_login", { hostId, cols, rows, onData, onStatus }),
+  /** Unix ms the host's Teleport login ends (null: not logged in). */
+  teleportValidUntil: (host: Host) => invoke<number | null>("teleport_valid_until", { host }),
+  teleportSshConfig: (host: Host) => invoke<string>("teleport_ssh_config", { host }),
   nearbyStatus: () => invoke<NearbyStatus>("nearby_status"),
   nearbyStart: () => invoke<NearbyStatus>("nearby_start"),
   nearbyStop: () => invoke<void>("nearby_stop"),
