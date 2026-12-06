@@ -174,6 +174,8 @@ export const webApi: Api = {
   teleportLogin: unsupported,
   teleportValidUntil: async () => null,
   teleportSshConfig: unsupported,
+  teleportHasPassword: async () => false,
+  teleportSendPassword: unsupported,
   nearbyStatus: unsupported,
   nearbyStart: unsupported,
   nearbyStop: unsupported,

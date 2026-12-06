@@ -1102,7 +1102,7 @@ export class Session {
   private async refreshPasswordButton() {
     const b = this.el.querySelector<HTMLButtonElement>('[data-t="password"]');
     if (b && !this.local) {
-      b.disabled = !(await (this.tpLogin ? api.teleportHasPassword(this.host.id) : api.hostHasPassword(this.host.id)).catch(() => false);
+      b.disabled = !(await (this.tpLogin ? api.teleportHasPassword(this.host.id) : api.hostHasPassword(this.host.id)).catch(() => false));
     }
   }
 
