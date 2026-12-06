@@ -174,6 +174,38 @@ pub fn creds(proxy: &str, user: &str) -> Result<(russh::keys::PrivateKey, russh:
     Ok((key, cert))
 }
 
+/// Fingerprints of the host CAs tsh trusts (`@cert-authority` lines of its known_hosts, written at login).
+fn host_cas() -> Vec<russh::keys::ssh_key::Fingerprint> {
+    let Some(home) = std::env::var_os("TELEPORT_HOME").map(PathBuf::from).or_else(|| dirs::home_dir().map(|h| h.join(".tsh"))) else { return Vec::new() };
+    let text = std::fs::read_to_string(home.join("known_hosts")).unwrap_or_default();
+    text.lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            (f.len() >= 4 && f[0] == "@cert-authority").then(|| russh::keys::PublicKey::from_openssh(&format!("{} {}", f[2], f[3])).ok())?
+        })
+        .map(|k| k.fingerprint(russh::keys::HashAlg::Sha256))
+        .collect()
+}
+
+/// A Teleport node proves itself with a host certificate from the cluster's CA (not trust on first use:
+/// the node names also resolve to the proxy in DNS, so a plain SSH attempt would have pinned the wrong key).
+pub fn check_host_cert(c: &russh::keys::Certificate, node: &str) -> Result<(), String> {
+    let cas = host_cas();
+    if cas.is_empty() {
+        return Err(format!("{LOGIN_REQUIRED}: no Teleport host CA on this computer yet (log in to Teleport)"));
+    }
+    if c.cert_type() != russh::keys::ssh_key::certificate::CertType::Host {
+        return Err("Teleport node presented a user certificate as its host key".into());
+    }
+    c.validate(cas.iter()).map_err(|e| format!("Teleport node host certificate not valid for this cluster: {e}"))?;
+    let short = node.split('.').next().unwrap_or(node);
+    let p = c.valid_principals();
+    if !p.is_empty() && !p.iter().any(|x| x == node || x == short) {
+        return Err(format!("Teleport host certificate is for {}, not {node}", p.join(", ")));
+    }
+    Ok(())
+}
+
 fn command(tsh: &Path) -> Command {
     #[allow(unused_mut)]
     let mut c = Command::new(tsh);
@@ -236,7 +268,7 @@ pub fn ssh_config(tsh: &Path, host: &Host) -> String {
     format!(
         // `node.cluster` matches the cluster CA in tsh's known_hosts; tsh strips the suffix again.
         "Host {alias}\n    HostName {}.{cluster}\n    User {}\n    ProxyCommand \"{}\" proxy ssh --cluster={cluster} --proxy={} --user={} %r@%h\n    IdentityFile \"{}\"\n    CertificateFile \"{}\"\n    UserKnownHostsFile \"{}\"\n",
-        host.address.trim(),
+        host.address.trim().trim_end_matches(&format!(".{cluster}")),
         host.username.trim(),
         tsh.display(),
         proxy_addr(&host.teleport_proxy),
@@ -266,6 +298,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kermius-tp-test-{}", uuid::Uuid::new_v4()));
         let store = std::sync::Arc::new(crate::store::Store::open(dir).unwrap());
         let host = Host { address: node.into(), port: 22, username: login.into(), teleport_proxy: proxy.into(), teleport_user: tuser.into(), ..Default::default() };
+        // A key pinned by an earlier plain-SSH attempt (node names resolve to the proxy) must not matter.
+        store.state.lock().vault.known_hosts.push(crate::model::KnownHost { id: crate::ssh::known_id(&host), fingerprint: "SHA256:proxy-key".into(), updated_at: 0 });
         let logs = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
         let l = logs.clone();
         let res = crate::ssh::connect(store, &host, std::sync::Arc::new(move |m| l.lock().push(m))).await;
@@ -279,7 +313,8 @@ mod tests {
                 out.extend_from_slice(&data);
             }
         }
-        assert_eq!(String::from_utf8_lossy(&out).trim(), node);
+        let short = node.split('.').next().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out).trim(), short);
         assert!(valid_until(proxy, tuser).unwrap() > now_secs());
 
         let (tsh, _) = tsh(proxy, &crate::ssh::no_log()).await.unwrap();
@@ -288,6 +323,6 @@ mod tests {
         println!("{}", std::fs::read_to_string(&conf).unwrap());
         let out = std::process::Command::new("ssh").args(["-F", conf.to_str().unwrap(), "-o", "BatchMode=yes", node, "hostname"]).output().unwrap();
         let _ = std::fs::remove_file(&conf);
-        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), node, "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), short, "{}", String::from_utf8_lossy(&out.stderr));
     }
 }

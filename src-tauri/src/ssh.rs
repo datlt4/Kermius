@@ -28,12 +28,29 @@ pub struct Client {
     /// The `tsh proxy ssh` carrying a Teleport connection; killed with it.
     #[cfg(desktop)]
     _tsh: Option<tokio::process::Child>,
+    /// Teleport node name: its host certificate is checked against the cluster CA instead of TOFU.
+    #[cfg_attr(not(desktop), allow(dead_code))]
+    teleport_node: Option<String>,
 }
 
 impl client::Handler for Client {
     type Error = russh::Error;
 
     async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+        #[cfg(desktop)]
+        if let Some(node) = &self.teleport_node {
+            let res = match key {
+                PublicKeyOrCertificate::Certificate(c) => crate::teleport::check_host_cert(c, node),
+                PublicKeyOrCertificate::PublicKey { .. } => Err("Teleport node presented a plain key, not a host certificate".into()),
+            };
+            return match res {
+                Ok(()) => {
+                    (self.log)("Host certificate verified against the Teleport cluster CA".into());
+                    Ok(true)
+                }
+                Err(e) => Err(russh::Error::IO(std::io::Error::other(e))),
+            };
+        }
         let fp = match key {
             PublicKeyOrCertificate::PublicKey { key, .. } => key.fingerprint(HashAlg::Sha256),
             PublicKeyOrCertificate::Certificate(c) => c.signature_key().fingerprint(HashAlg::Sha256),
@@ -42,6 +59,7 @@ impl client::Handler for Client {
         // Trust on first use; reject if the key changed.
         {
             let mut st = self.store.state.lock();
+            let st = &mut *st;
             let known = &mut st.vault.known_hosts;
             match known.iter().find(|k| k.id == self.known_id) {
                 Some(k) if k.fingerprint == fp => {
@@ -55,8 +73,9 @@ impl client::Handler for Client {
                     let expected = k.fingerprint.trim_start_matches("SHA256:");
                     (self.log)(format!("Host key CHANGED: presented {presented}, expected {expected}"));
                     self.mismatch = Some(presented.to_string());
-                    // Remember for the error path (the handler is consumed by connect).
-                    self.store.state.lock().last_mismatch = Some((self.known_id.clone(), self.mismatch.clone().unwrap()));
+                    // Remember for the error path (the handler is consumed by connect). The lock is
+                    // already held here: locking again deadlocked the app.
+                    st.last_mismatch = Some((self.known_id.clone(), presented.to_string()));
                     return Ok(false);
                 }
                 None => {
@@ -139,6 +158,7 @@ async fn connect_inner(store: Arc<Store>, host: &Host, log: Logger, depth: u32) 
         _jump: None,
         #[cfg(desktop)]
         _tsh: None,
+        teleport_node: teleport.then(|| host.address.trim().to_string()),
     };
     #[cfg(not(desktop))]
     if teleport {
@@ -507,5 +527,20 @@ mod e2e {
         let l = logs.clone();
         connect(store, &host, Arc::new(move |m| l.lock().push(m))).await.unwrap();
         assert!(logs.lock().iter().any(|m| m.starts_with("Host key verified")));
+    }
+
+    /// A changed host key must fail with HOSTKEY_MISMATCH, not hang (it used to re-lock the store and deadlock).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn hostkey_mismatch_fails_without_hanging() {
+        let Ok(cfg) = std::env::var("KERMIUS_TEST_SSH") else { return };
+        let [port, user, key] = cfg.split('|').collect::<Vec<_>>()[..] else { panic!("bad KERMIUS_TEST_SSH") };
+        let dir = std::env::temp_dir().join(format!("kermius-ssh-test-{}", uuid::Uuid::new_v4()));
+        let store = Arc::new(Store::open(dir).unwrap());
+        let host = Host { address: "127.0.0.1".into(), port: port.parse().unwrap(), username: user.into(), private_key: std::fs::read_to_string(key).unwrap(), ..Default::default() };
+        store.state.lock().vault.known_hosts.push(KnownHost { id: known_id(&host), fingerprint: "SHA256:not-the-real-key".into(), updated_at: 0 });
+        let res = tokio::time::timeout(Duration::from_secs(10), connect(store.clone(), &host, no_log())).await.expect("connect hung on a changed host key");
+        let err = res.err().expect("connected despite a changed host key");
+        assert!(err.starts_with(HOSTKEY_MISMATCH), "{err}");
+        assert!(err.contains("old SHA256:not-the-real-key"), "{err}");
     }
 }
