@@ -2,7 +2,7 @@
   "name": "kermius",
   "private": true,
   "license": "MIT",
-  "version": "1.41.2",
+  "version": "1.42.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
