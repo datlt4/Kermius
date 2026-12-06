@@ -1101,7 +1101,9 @@ export class Session {
   /** Enable the password button only when the host (or its identity) has one. */
   private async refreshPasswordButton() {
     const b = this.el.querySelector<HTMLButtonElement>('[data-t="password"]');
-    if (b && !this.local) b.disabled = !(await api.hostHasPassword(this.host.id).catch(() => false));
+    if (b && !this.local) {
+      b.disabled = !(await (this.tpLogin ? api.teleportHasPassword(this.host.id) : api.hostHasPassword(this.host.id)).catch(() => false);
+    }
   }
 
   /** Ask for this computer's password and save it (encrypted, this device only). */
@@ -1117,6 +1119,12 @@ export class Session {
     if (this.local) {
       if (!(await api.localHasPassword()) && !(await this.askLocalPassword())) return this.term.focus();
       return api.localSendPassword(this.sid).then(
+        () => this.term.focus(),
+        (e) => toast(String(e), "err"),
+      );
+    }
+    if (this.tpLogin) {
+      return api.teleportSendPassword(this.sid, this.host.id).then(
         () => this.term.focus(),
         (e) => toast(String(e), "err"),
       );

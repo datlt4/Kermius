@@ -940,6 +940,23 @@ fn ssh_send_password(state: State<AppState>, sid: String, host_id: String) -> Re
     Ok(())
 }
 
+/// Whether the host has a saved Teleport password to type.
+#[tauri::command]
+fn teleport_has_password(state: State<AppState>, host_id: String) -> bool {
+    state.host(&host_id).map(|h| !h.teleport_password.is_empty()).unwrap_or(false)
+}
+
+/// Type the host's saved Teleport password into the login session without exposing it to the UI.
+#[tauri::command]
+fn teleport_send_password(state: State<AppState>, sid: String, host_id: String) -> Res<()> {
+    let password = state.host(&host_id)?.teleport_password;
+    if password.is_empty() {
+        return Err("This host has no Teleport password".into());
+    }
+    send_cmd(&state, &sid, ssh::Cmd::Data(password.into_bytes()));
+    Ok(())
+}
+
 #[tauri::command]
 fn local_has_password(state: State<AppState>) -> bool {
     !state.store.state.lock().local_password.is_empty()
@@ -1599,6 +1616,8 @@ pub fn run() {
             term_ack,
             host_has_password,
             ssh_send_password,
+            teleport_has_password,
+            teleport_send_password,
             local_has_password,
             serial_ports,
             autostart_get,

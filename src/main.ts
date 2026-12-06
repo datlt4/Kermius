@@ -1560,7 +1560,7 @@ function renderEditor() {
         <details ${(h.teleportProxy || h.teleportUser) ? "open" : ""} ${proto === "ssh" && !isWeb ? "" : "hidden"}><summary>Teleport proxy <small class="muted">optional; Address is then the node name</small></summary>
           <label class="field"><span>Proxy address</span><input id="e-tp-proxy" value="${esc(h.teleportProxy ?? "")}" placeholder="teleport.example.com" spellcheck="false" /></label>
           <label class="field"><span>Teleport user</span><input id="e-tp-user" value="${esc(h.teleportUser ?? "")}" placeholder="= Username" spellcheck="false" /></label>
-          <div><small class="muted">The host Password above is typed here automatically; only the OTP code is asked.</small></div>
+          <label class="field"><span>Teleport password <small class="muted">saved; typed automatically, only OTP is asked</small></span><input id="e-tp-pass" type="password" value="${esc(h.teleportPassword ?? "")}" autocomplete="off" /></label>
         </details>
         <div class="cred-actions" ${isSsh(h) ? "" : "hidden"}>
           <button class="btn ghost sm" data-ed="to-keychain" title="Move these credentials into an identity, shared by other hosts and synced">${icon("key", 14)} Save to Keychain</button>
@@ -1642,6 +1642,7 @@ function readEditor() {
   h.proxy = v("e-proxy").trim();
   h.teleportProxy = v("e-tp-proxy").trim();
   h.teleportUser = v("e-tp-user").trim();
+  h.teleportPassword = v("e-tp-pass");
   h.agentForward = $<HTMLInputElement>("#e-agent", els.drawer).checked;
   h.env = v("e-env").trim();
   h.startupSnippetId = v("e-snippet");

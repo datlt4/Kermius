@@ -43,6 +43,8 @@ pub struct Host {
     pub teleport_proxy: String,
     /// Teleport user (empty: the SSH username).
     pub teleport_user: String,
+    /// Teleport login password (saved; typed automatically at `tsh login`, only OTP is asked by hand).
+    pub teleport_password: String,
     /// SSH: forward the local ssh-agent to the host.
     pub agent_forward: bool,
     /// SSH: environment variables sent before the shell starts, one `NAME=value` per line.

@@ -42,6 +42,8 @@ export interface Host {
   teleportProxy?: string;
   /** Teleport user (empty: the SSH username). */
   teleportUser?: string;
+  /** Teleport login password: typed automatically at login, only the OTP code is asked. */
+  teleportPassword?: string;
   agentForward?: boolean;
   /** SSH: NAME=value per line. */
   env?: string;
@@ -340,6 +342,8 @@ const tauriApi = {
   /** Unix ms the host's Teleport login ends (null: not logged in). */
   teleportValidUntil: (host: Host) => invoke<number | null>("teleport_valid_until", { host }),
   teleportSshConfig: (host: Host) => invoke<string>("teleport_ssh_config", { host }),
+  teleportHasPassword: (hostId: string) => invoke<boolean>("teleport_has_password", { hostId }),
+  teleportSendPassword: (sid: string, hostId: string) => invoke<void>("teleport_send_password", { sid, hostId }),
   nearbyStatus: () => invoke<NearbyStatus>("nearby_status"),
   nearbyStart: () => invoke<NearbyStatus>("nearby_start"),
   nearbyStop: () => invoke<void>("nearby_stop"),
