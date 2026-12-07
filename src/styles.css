@@ -282,7 +282,8 @@ details .field + .field { margin-top: 10px; }
 /* ---------- terminal sessions ---------- */
 .terms { background: var(--bg); }
 .session { position: absolute; inset: 0; display: flex; flex-direction: column; }
-.term { flex: 1; min-height: 0; padding: 8px 4px 4px 12px; overflow: hidden; -webkit-touch-callout: none; }
+/* isolation: xterm's own z-indexes (WebGL canvas on macOS) stay below the overlay and toolbar. */
+.term { flex: 1; min-height: 0; padding: 8px 4px 4px 12px; overflow: hidden; -webkit-touch-callout: none; isolation: isolate; }
 /* Copy / Paste bar over a touch selection, like the phone's own. */
 .sel-bar { position: absolute; z-index: 6; display: flex; border-radius: 9px; overflow: hidden; background: #2c2c2e; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); }
 .sel-bar button { padding: 9px 14px; font-size: 14px; color: #fff; }
@@ -295,7 +296,7 @@ details .field + .field { margin-top: 10px; }
   background: var(--bg); color: #e3e6ee; text-decoration: underline; text-underline-offset: 3px;
 }
 .preedit::after { content: ""; display: inline-block; width: 2px; height: 80%; vertical-align: middle; background: #5b8cff; }
-.overlay { position: absolute; inset: 0; display: none; }
+.overlay { position: absolute; inset: 0; display: none; z-index: 3; cursor: default; }
 .overlay.connecting, .overlay.error { display: grid; place-items: center; background: rgba(20, 22, 29, 0.9); backdrop-filter: blur(6px); animation: fade 0.2s; }
 .overlay.closed { display: block; inset: auto 0 0 0; pointer-events: none; }
 @keyframes fade { from { opacity: 0; } }
