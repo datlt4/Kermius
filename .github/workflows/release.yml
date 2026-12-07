@@ -36,8 +36,8 @@ jobs:
           - { name: windows_x64, os: windows-latest }
           - { name: windows_ia32, os: windows-latest, target: i686-pc-windows-msvc }
           - { name: windows_arm64, os: windows-latest, target: aarch64-pc-windows-msvc, args: "--bundles nsis" }
-          - { name: macos_arm64, os: macos-latest, target: aarch64-apple-darwin }
-          - { name: macos_x64, os: macos-latest, target: x86_64-apple-darwin }
+          - { name: macos_arm64, os: macos-15, target: aarch64-apple-darwin }
+          - { name: macos_x64, os: macos-15, target: x86_64-apple-darwin }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
