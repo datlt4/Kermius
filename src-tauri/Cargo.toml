@@ -1,6 +1,6 @@
 [package]
 name = "kermius"
-version = "1.42.4"
+version = "1.42.5"
 edition = "2021"
 license = "MIT"
 
@@ -67,3 +67,7 @@ tauri-plugin-fs = "2"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# russh with a Kermius fix (see vendor/russh/src/client/encrypted.rs, "Kermius patch").
+[patch.crates-io]
+russh = { path = "vendor/russh" }
