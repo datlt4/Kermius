@@ -325,4 +325,26 @@ mod tests {
         let _ = std::fs::remove_file(&conf);
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), short, "{}", String::from_utf8_lossy(&out.stderr));
     }
+
+    /// Teleport nodes send a keepalive with a payload every 5 minutes; upstream russh dropped the
+    /// connection on it (patched in vendor/russh). Takes 7 minutes:
+    /// `KERMIUS_TEST_TELEPORT_LONG="proxy|user|login|node" cargo test teleport_survives_node_keepalive`
+    #[tokio::test]
+    async fn teleport_survives_node_keepalive() {
+        let Ok(cfg) = std::env::var("KERMIUS_TEST_TELEPORT_LONG") else { return };
+        let [proxy, tuser, login, node] = cfg.split('|').collect::<Vec<_>>()[..] else { panic!("bad KERMIUS_TEST_TELEPORT_LONG") };
+        let dir = std::env::temp_dir().join(format!("kermius-tp-test-{}", uuid::Uuid::new_v4()));
+        let store = std::sync::Arc::new(crate::store::Store::open(dir).unwrap());
+        let host = Host { address: node.into(), port: 22, username: login.into(), teleport_proxy: proxy.into(), teleport_user: tuser.into(), ..Default::default() };
+        let h = crate::ssh::connect(store, &host, crate::ssh::no_log()).await.unwrap();
+        let mut ch = h.channel_open_session().await.unwrap();
+        ch.exec(true, "sleep 420; echo SURVIVED").await.unwrap();
+        let mut out = Vec::new();
+        while let Some(m) = ch.wait().await {
+            if let russh::ChannelMsg::Data { data } = m {
+                out.extend_from_slice(&data);
+            }
+        }
+        assert_eq!(String::from_utf8_lossy(&out).trim(), "SURVIVED");
+    }
 }

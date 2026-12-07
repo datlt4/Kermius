@@ -88,6 +88,20 @@ impl client::Handler for Client {
         Ok(true)
     }
 
+    /// Why the connection ended, in the connection log.
+    async fn disconnected(&mut self, reason: client::DisconnectReason<Self::Error>) -> Result<(), Self::Error> {
+        match reason {
+            client::DisconnectReason::ReceivedDisconnect(info) => {
+                (self.log)(format!("Server closed the connection: {:?} {}", info.reason_code, info.message));
+                Ok(())
+            }
+            client::DisconnectReason::Error(e) => {
+                (self.log)(format!("Connection ended: {e}"));
+                Err(e)
+            }
+        }
+    }
+
     /// Agent forwarding: pipe the server's agent channel to the local ssh-agent.
     async fn server_channel_open_agent_forward(
         &mut self,
