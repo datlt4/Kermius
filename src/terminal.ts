@@ -782,6 +782,8 @@ export class Session {
     if (this.sid) api.sshClose(this.sid).catch(() => {});
     this.sid = null;
     this.logs = [];
+    // Modes left on by the dropped session (tmux/vim mouse tracking, alt screen…) would garble the new shell.
+    this.term.write("\x1b[?1049l\x1b[?9;1000;1002;1003;1004;1005;1006;1015;1016;2004;1l\x1b>\x1b[!p\x1b[?25h");
     const gen = ++this.gen;
     if (quiet && this.state === "error") {
       const cd = this.overlay.querySelector(".countdown");
