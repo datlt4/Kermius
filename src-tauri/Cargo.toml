@@ -1,6 +1,6 @@
 [package]
 name = "kermius"
-version = "1.42.9"
+version = "1.42.10"
 edition = "2021"
 license = "MIT"
 
