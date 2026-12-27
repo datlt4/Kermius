@@ -434,6 +434,8 @@ export class Session {
           : [{ label: "Copy password", icon: "key", action: () => this.copyPassword() }]),
         "-" as const,
         { label: "Clear", icon: "x", action: () => t.clear() },
+        // Ctrl+U drops whatever is on the prompt line (e.g. stray mouse reports) before running `reset`.
+        { label: "Reset", icon: "sync", action: () => (t.reset(), this.send("\x15reset\r", true), t.focus()) },
       ]);
     };
     this.el.querySelector(".term")!.addEventListener("contextmenu", (e) => {
