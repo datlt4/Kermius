@@ -1059,6 +1059,8 @@ function renderSnippetList() {
             <div class="card-actions">
               ${canRun ? `<button class="icon-btn" data-snip="run" title="Run in the last terminal">${icon("play", 15)}</button>` : ""}
               <button class="icon-btn" data-snip="copy" title="Copy">${icon("copy", 15)}</button>
+              <button class="icon-btn" data-snip="edit" title="Edit">${icon("edit", 15)}</button>
+              <button class="icon-btn" data-snip="delete" title="Delete">${icon("trash", 15)}</button>
             </div></div>`,
         )
         .join("")}</div>`
@@ -1103,18 +1105,41 @@ function snippetDialog(sn: Snippet) {
     const t = e.target as HTMLElement;
     const m = t.closest<HTMLElement>("[data-m]")?.dataset.m;
     if (m === "cancel" || t === el) return close();
-    if (m === "delete" && (await confirmDialog(`Delete ${sn.name || "snippet"}?`, "It will be removed from all synced devices."))) {
-      await api.deleteSnippet(sn.id);
-      close();
-      await reload();
-      scheduleSync();
-    }
+    if (m === "delete" && (await deleteSnippet(sn))) close();
   });
   el.addEventListener("keydown", (e) => {
     if (e.key === "Escape") close();
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") form.requestSubmit();
   });
 }
+
+async function deleteSnippet(sn: Snippet) {
+  if (!(await confirmDialog(`Delete ${sn.name || "snippet"}?`, "It will be removed from all synced devices."))) return false;
+  try {
+    await api.deleteSnippet(sn.id);
+    await reload();
+    scheduleSync();
+    return true;
+  } catch (err) {
+    toast(String(err), "err");
+    return false;
+  }
+}
+
+els.page.addEventListener("contextmenu", (e) => {
+  if (state.view !== "snippets") return;
+  const card = (e.target as HTMLElement).closest<HTMLElement>("[data-snip-id]");
+  const sn = card && state.snippets.find((x) => x.id === card.dataset.snipId);
+  if (!sn) return;
+  e.preventDefault();
+  contextMenu(e.clientX, e.clientY, [
+    ...(!isWeb && state.sessions.length ? [{ label: "Run", icon: "play", action: () => runSnippet(sn) }] : []),
+    { label: "Copy", icon: "copy", action: () => api.clipboardWrite(sn.script).then(() => toast("Copied", "ok")) },
+    { label: "Edit", icon: "edit", action: () => snippetDialog(sn) },
+    "-" as const,
+    { label: "Delete", icon: "trash", action: () => deleteSnippet(sn) },
+  ]);
+});
 
 els.page.addEventListener("click", (e) => {
   if (state.view !== "snippets") return;
@@ -1125,6 +1150,7 @@ els.page.addEventListener("click", (e) => {
   if (act === "new") return snippetDialog({ id: "", name: "", script: "", updatedAt: 0, deleted: false });
   if (sn && act === "run") return runSnippet(sn);
   if (sn && act === "copy") return api.clipboardWrite(sn.script).then(() => toast("Copied", "ok"));
+  if (sn && act === "delete") return deleteSnippet(sn);
   if (sn) snippetDialog(sn);
 });
 
